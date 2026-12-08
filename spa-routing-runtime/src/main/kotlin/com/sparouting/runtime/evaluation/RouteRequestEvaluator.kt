@@ -2,11 +2,14 @@ package com.sparouting.runtime.evaluation
 
 import com.sparouting.contract.AccessDecision
 import com.sparouting.contract.RouteAccessContext
+import com.sparouting.contract.RouteManifest
 import com.sparouting.contract.RouteRequest
 import com.sparouting.contract.RouteTarget
 import com.sparouting.contract.SinglePageApplicationConfig
 import com.sparouting.runtime.config.SinglePageApplicationRouteRegistration
 import com.sparouting.runtime.config.SinglePageApplicationRouteRegistry
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
 /**
  * Validates requests, evaluates access, and resolves denial destinations for pages and client navigation.
@@ -25,7 +28,7 @@ class RouteRequestEvaluator(
       applicationId = request.applicationId,
       routeId = request.routeId
     ) ?: return failureHandler.unknownRoute(request).let { failure ->
-      RouteResult.UnknownRoute(destination = resolveDestination(failure.destination))
+      RouteResult.UnknownRoute(destination = resolveDestination(failure, request))
     }
 
     if (
@@ -33,15 +36,40 @@ class RouteRequestEvaluator(
       !match.route.hasValidQueryStringValues(request.queryString)
     ) {
       val failure = failureHandler.invalidRequest(request)
-      return RouteResult.InvalidRequest(destination = resolveDestination(failure.destination))
+      return RouteResult.InvalidRequest(destination = resolveDestination(failure, request))
     }
 
     return when (val decision = evaluateAccess(match, request)) {
       AccessDecision.Allowed -> RouteResult.Allowed
       is AccessDecision.Denied -> RouteResult.Denied(
-        destination = resolveDestination(decision.destination)
+        destination = resolveDestination(decision, request)
       )
     }
+  }
+
+  /**
+   * Turns a request saved through [AccessDecision.Denied.saveRequest] back into a URL.
+   *
+   * [value] is untrusted: it has travelled through the browser. Returns null unless it names a
+   * registered route with valid path and declared query values, so the result is always the
+   * site-relative URL of a registered route. Access is not checked here; it is checked as usual
+   * when the visitor requests the returned URL.
+   */
+  fun resolveSavedRequest(value: String?): String? {
+    val target = parseSavedRequest(value ?: return null) ?: return null
+    val route = routeRegistry.findByApplicationAndRouteId(target.applicationId, target.routeId)?.route
+      ?: return null
+
+    if (
+      !route.hasValidParameterValues(target.parameters) ||
+      !route.hasValidQueryStringValues(target.queryString) ||
+      // Empty and dot segments would let the browser resolve the URL to a different path or host.
+      target.parameters.values.any { it.isEmpty() || it == "." || it == ".." }
+    ) {
+      return null
+    }
+
+    return route.resolveUrl(target)
   }
 
   private fun evaluateAccess(
@@ -65,7 +93,8 @@ class RouteRequestEvaluator(
     )
   }
 
-  private fun resolveDestination(target: RouteTarget): String {
+  private fun resolveDestination(denial: AccessDecision.Denied, request: RouteRequest): String {
+    val target = if (denial.saveRequest) denial.destination.withSavedRequest(request) else denial.destination
     val match = routeRegistry.findByApplicationAndRouteId(target.applicationId, target.routeId)
       ?: throw IllegalStateException("Unknown SPA route target: ${target.applicationId}:${target.routeId}")
 
@@ -73,8 +102,29 @@ class RouteRequestEvaluator(
       "Invalid parameters for SPA route target ${target.applicationId}:${target.routeId}"
     }
 
-    val path = match.route.resolvePath(target.parameters)
-    val query = match.route.resolveQueryString(target.queryString)
+    return match.route.resolveUrl(target)
+  }
+
+  private fun RouteTarget.withSavedRequest(request: RouteRequest): RouteTarget {
+    require(SAVED_REQUEST_PARAMETER !in queryString) {
+      "SPA route target $applicationId:$routeId already sets the $SAVED_REQUEST_PARAMETER query parameter"
+    }
+    return copy(queryString = queryString + (SAVED_REQUEST_PARAMETER to listOf(request.toSavedRequest())))
+  }
+
+  private fun RouteManifest.resolveUrl(target: RouteTarget): String {
+    val path = resolvePath(target.parameters.mapValues { (_, value) -> encodePathSegment(value) })
+    val query = resolveQueryString(target.queryString)
     return if (query.isEmpty()) path else "$path?$query"
+  }
+
+  /** Keeps a path value inside its own segment; matches the generated client's encodeURIComponent. */
+  private fun encodePathSegment(value: String): String {
+    return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
+  }
+
+  companion object {
+    /** Query parameter that carries the refused request on a denial destination. */
+    const val SAVED_REQUEST_PARAMETER = "returnTo"
   }
 }

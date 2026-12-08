@@ -136,6 +136,10 @@ Page loads and navigation decisions both pass actual request headers to
 and path values are kept separate from query values. Navigation results share
 the same validation and access checks as page requests.
 
+To [return a visitor to a refused page](runtime.md#return-a-visitor-to-the-page-they-were-refused)
+after sign-in, construct a `RouteRequestEvaluator` from the same configs and
+failure handler and call `resolveSavedRequest` in your sign-in route.
+
 The adapter does not register application REST APIs or static files. Register
 those alongside it, as shown by `blogApiRoutes` and `staticResources` in the
 example. Each application config owns its renderer and any renderer options.

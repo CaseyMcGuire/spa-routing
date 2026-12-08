@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Access handlers can save the refused request.**
+  `AccessDecision.Denied(destination, saveRequest = true)` adds a `returnTo`
+  query parameter to the destination URL, recording the refused route, path
+  parameters, and query string. It works the same for application and route
+  handlers, page loads, and navigation checks. The default is `false`, so
+  existing denials are unchanged.
+  `RouteRequestEvaluator.resolveSavedRequest(value)` turns the value back
+  into a URL after the application's own sign-in step. It returns `null` unless
+  the value names a registered route with valid parameters, and never a URL
+  outside the registered routes. Spring exposes it as a
+  `SavedRequestResolver` bean; the evaluator stays private. The generated
+  TypeScript client needs no change. See
+  [the runtime guide](docs/runtime.md#return-a-visitor-to-the-page-they-were-refused).
+
+### Changed
+
+- Denial and recovery destination URLs percent-encode path parameter values, so
+  a value such as `a/b c` resolves to `a%2Fb%20c` in one path segment. This
+  matches the generated TypeScript builders. Values without reserved characters
+  are unaffected. `RouteAccessContext.path` is unchanged.
+
 ## 0.6.0 (2026-10-25)
 
 ### Breaking changes

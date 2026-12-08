@@ -22,6 +22,13 @@ class RouteDenialDestinationTest {
   }
 
   @Test
+  fun `path values are encoded into a single segment`() {
+    val response = evaluateDenial(RouteTarget("test", "UserDetail", mapOf("id" to "a/b c?d")))
+
+    assertEquals(RouteResult.Denied(destination = "/test/users/a%2Fb%20c%3Fd"), response)
+  }
+
+  @Test
   fun `unknown target app throws`() {
     assertFailsWith<IllegalStateException> {
       evaluateDenial(RouteTarget("missing", "UserDetail", mapOf("id" to "42")))

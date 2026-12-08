@@ -683,6 +683,45 @@ class RouteDecisionHandler(
 The custom handler above returns `RouteResult`. Map that result to your API's response format;
 the built-in navigation endpoint serializes the result directly.
 
+### Return to a refused page after sign-in
+
+A handler can ask for the refused request to be saved on the destination,
+for both page loads and navigation checks:
+
+```kotlin
+class RequireAdmin(private val users: CurrentUser) : AdminApplicationAccessHandler() {
+  override fun evaluate(request: RouteRequest): AccessDecision {
+    return if (users.isAdmin(request)) {
+      AccessDecision.Allowed
+    } else {
+      AccessDecision.Denied(destination = AuthRoutes.Login(), saveRequest = true)
+    }
+  }
+}
+```
+
+The visitor arrives at `/login?returnTo=...`. The login page posts that value
+unchanged with its sign-in form, for example as a hidden `returnTo` field. The
+starter exposes a `SavedRequestResolver` bean that turns it back into a URL:
+
+```kotlin
+import com.sparouting.runtime.evaluation.SavedRequestResolver
+import org.springframework.security.web.authentication.AuthenticationSuccessHandler
+
+@Bean
+fun signInSuccessHandler(savedRequests: SavedRequestResolver) =
+  AuthenticationSuccessHandler { request, response, _ ->
+    response.sendRedirect(savedRequests.resolve(request.getParameter("returnTo")) ?: "/")
+  }
+```
+
+`resolve` returns `null` unless the value names a registered route with valid
+path and declared query parameters, and never returns a URL outside the
+registered routes, so the posted value needs no further checking. The starter's
+evaluator itself stays private. See
+[the runtime guide](runtime.md#return-a-visitor-to-the-page-they-were-refused)
+for the value's format and guarantees.
+
 ## Replace Starter Beans
 
 Define your own bean when the defaults are not enough:

@@ -1,5 +1,6 @@
 package com.sparouting.spring.autoconfigure
 
+import com.sparouting.runtime.evaluation.SavedRequestResolver
 import com.sparouting.runtime.evaluation.RouteRequestEvaluator
 import com.sparouting.runtime.evaluation.RouteFailureHandler
 import com.sparouting.contract.AccessDecision
@@ -22,6 +23,8 @@ import com.sparouting.spring.request.DefaultRouteRequestFactory
 import com.sparouting.spring.request.RouteRequestFactory
 import com.sparouting.spring.testsupport.TestSinglePageApplicationConfig
 import com.sparouting.spring.testsupport.applicationAccessHandler
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 import java.util.function.Supplier
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -52,10 +55,50 @@ class RoutingAutoConfigurationTest {
       assertThat(context).hasSingleBean(DefaultRouteHttpResponseConverter::class.java)
       assertThat(context).doesNotHaveBean(HtmlRenderer::class.java)
       assertThat(context).doesNotHaveBean(RouteRequestEvaluator::class.java)
+      assertThat(context).hasSingleBean(SavedRequestResolver::class.java)
       assertThat(context.getBeansOfType(RouterFunction::class.java)).hasSize(2)
       assertThat(context).hasBean("routerFunction")
       assertThat(context).hasBean("routeDecisionRouterFunction")
     }
+  }
+
+  @Test
+  fun `page loads and navigation checks save the refused request for the resolver bean`() {
+    val login = TestSinglePageApplicationConfig(id = "auth", routes = listOf(RouteManifest("/login", "Login")))
+    val admin = TestSinglePageApplicationConfig(
+      id = "admin",
+      routes = listOf(RouteManifest("/admin/users/{id}", "User", queryString = listOf(parameter("q").optional()))),
+      applicationAccessHandler = applicationAccessHandler {
+        AccessDecision.Denied(destination = RouteTarget("auth", "Login"), saveRequest = true)
+      }
+    )
+    WebApplicationContextRunner()
+      .withConfiguration(AutoConfigurations.of(RoutingAutoConfiguration::class.java))
+      .withUserConfiguration(TestNavigationConfiguration::class.java)
+      .withBean("authConfig", SinglePageApplicationConfig::class.java, Supplier { login })
+      .withBean("adminConfig", SinglePageApplicationConfig::class.java, Supplier { admin })
+      .run { context ->
+        val mockMvc = MockMvcBuilders.routerFunctions(
+          *context.getBeansOfType(RouterFunction::class.java).values.toTypedArray()
+        ).build()
+        val location = mockMvc.get("/admin/users/42") { param("q", "a b") }
+          .andExpect { status { isFound() } }
+          .andReturn().response.getHeader("Location")!!
+        mockMvc.get("/__spa/route-decision") {
+          param("applicationId", "admin")
+          param("routeId", "User")
+          param("parameters.id", "42")
+          param("queryString.q", "a b")
+        }.andExpect {
+          jsonPath("$.type") { value("denied") }
+          jsonPath("$.destination") { value(location) }
+        }
+
+        val resolver = context.getBean(SavedRequestResolver::class.java)
+        val value = URLDecoder.decode(location.substringAfter("/login?returnTo="), StandardCharsets.UTF_8)
+        assertThat(resolver.resolve(value)).isEqualTo("/admin/users/42?q=a+b")
+        assertThat(resolver.resolve("https://evil.example/")).isNull()
+      }
   }
 
   @Test

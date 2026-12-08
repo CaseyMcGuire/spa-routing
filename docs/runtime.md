@@ -138,7 +138,8 @@ values for navigation and redirects.
 The evaluator looks up the route once, validates path and declared query values,
 then runs the application and route access checks in order. Invalid input stops
 before either handler. An application denial stops the route check. Typed
-denial destinations are validated and resolved to URLs by the evaluator.
+denial destinations are validated and resolved to URLs by the evaluator, which
+percent-encodes path values the same way as the generated TypeScript builders.
 
 Evaluation returns `com.sparouting.runtime.evaluation.RouteResult`, with a `type`
 discriminator. Every failure carries a required `destination` URL:
@@ -168,6 +169,61 @@ Every failure includes a destination, with no `statusCode`, `location`, or `reas
 Clients continue for `allowed` and navigate to `destination` otherwise. The
 destination page owns any user-facing explanation. A page redirect carries the
 destination in its `Location` header.
+
+## Return a visitor to the page they were refused
+
+A handler that sends a visitor elsewhere, usually to a sign-in page, can ask for
+the refused request to be saved on the destination:
+
+```kotlin
+AccessDecision.Denied(destination = AuthRoutes.Login(), saveRequest = true)
+```
+
+Application handlers, route handlers, and failure handlers all return this
+decision, and the evaluator resolves it identically for page loads and
+navigation checks. It adds one query parameter to the destination URL, named by
+`RouteRequestEvaluator.SAVED_REQUEST_PARAMETER` (`returnTo`):
+
+```text
+/login?returnTo=applicationId%3Dadmin%26routeId%3DEditPost%26parameters.postId%3D42%26queryString.tab%3Dhistory
+```
+
+The value records the refused application ID, route ID, path parameters, and
+complete query string. Headers are never recorded. Treat the value as opaque:
+the destination page reads the `returnTo` query parameter and hands it back
+unchanged, for example as a hidden field in its sign-in form. The destination
+route may declare `parameter("returnTo").optional()` to get a typed client
+field. A destination target that already sets `returnTo` is rejected.
+
+After its own sign-in step, the application turns the value back into a URL:
+
+```kotlin
+val url: String? = evaluator.resolveSavedRequest(value)
+```
+
+The value has travelled through the browser and is untrusted.
+`resolveSavedRequest` returns a URL only when the value names a registered
+route whose path and declared query parameters are valid. That is the same check
+`evaluate` applies to an incoming request. Malformed or tampered values,
+unknown routes, and invalid parameters return `null`. The URL is always
+site-relative, built from the registered route's path pattern with every path
+value percent-encoded into a single segment, so it cannot name another host.
+Empty, `.`, and `..` path values are refused.
+
+The value is not signed. A visitor can edit it to name a different registered
+route, which is no more than they could do by typing that route's URL.
+Resolution does not run access handlers; access is checked as usual when the
+visitor requests the returned URL.
+
+The router knows nothing about signing in. It carries the value on the denial
+and validates it on the way back; the application decides when to use it and
+where to send the visitor when there is none. Spring exposes the method as a
+`SavedRequestResolver` bean. See
+[the Spring guide](spring-boot-client-apps.md#return-to-a-refused-page-after-sign-in).
+Elsewhere, call it on an evaluator constructed from the same configs.
+
+The generated TypeScript client needs no change: a navigation check returns the
+destination with the parameter already attached.
 
 ## Configure recovery destinations
 

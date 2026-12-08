@@ -1,6 +1,7 @@
 package com.sparouting.spring.autoconfigure
 
 import com.sparouting.contract.SinglePageApplicationConfig
+import com.sparouting.runtime.evaluation.SavedRequestResolver
 import com.sparouting.runtime.evaluation.RouteRequestEvaluator
 import com.sparouting.runtime.evaluation.RouteFailureHandler
 import com.sparouting.runtime.response.DefaultRouteHttpResponseConverter
@@ -30,6 +31,13 @@ class RoutingAutoConfiguration(
   failureHandler: RouteFailureHandler
 ) {
   private val evaluator = RouteRequestEvaluator(configs = configs, failureHandler = failureHandler)
+
+  /** Resolves saved requests against the same registrations as the built-in endpoints. */
+  @Bean
+  @ConditionalOnMissingBean
+  fun savedRequestResolver(): SavedRequestResolver {
+    return SavedRequestResolver(evaluator::resolveSavedRequest)
+  }
 
   @Bean
   @ConditionalOnMissingBean
